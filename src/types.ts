@@ -50,6 +50,15 @@ export type Trade = {
   date: string;
   created_at: string;
 };
+export type Quote = {
+  symbol: string;
+  price: number;
+  currency: string;
+  fx: number;
+  date: string;
+  cash: number;
+  held: number;
+};
 export type Portfolio = {
   id: string;
   name: string;
@@ -68,6 +77,8 @@ export type Portfolio = {
     price: number;
     currency: string;
     value: number;
+    /** EUR purchase cost incl. fees; absent in experiments frozen by v1.0. */
+    cost?: number;
     date: string;
     fx: number;
   }[];

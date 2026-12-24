@@ -33,6 +33,7 @@ def euro_rate(currency, date, fx):
 def replay(portfolio, series, fx, date):
     cash = START_CAPITAL
     holdings = {}
+    costs = {}  # EUR purchase cost including fees, average-cost method
     dividends = 0.0
     fees = 0.0
     trades = [t for t in portfolio["trades"] if t["date"] <= date]
@@ -68,9 +69,18 @@ def replay(portfolio, series, fx, date):
             dividends += payment
         for t in (t for t in trades if t["date"] == day):
             sign = 1 if t["side"] == "buy" else -1
-            holdings[t["symbol"]] = (
-                holdings.get(t["symbol"], 0.0) + sign * t["quantity"]
-            )
+            held = holdings.get(t["symbol"], 0.0)
+            if sign == 1:
+                costs[t["symbol"]] = (
+                    costs.get(t["symbol"], 0.0)
+                    + t["quantity"] * t["price"] * t["fx"]
+                    + t["fee"]
+                )
+            elif held > 0:
+                costs[t["symbol"]] = costs.get(t["symbol"], 0.0) * max(
+                    0.0, 1 - t["quantity"] / held
+                )
+            holdings[t["symbol"]] = held + sign * t["quantity"]
             cash -= sign * t["quantity"] * t["price"] * t["fx"] + t["fee"]
             fees += t["fee"]
     positions = []
@@ -87,6 +97,7 @@ def replay(portfolio, series, fx, date):
                     "currency": s.currency,
                     "fx": rate,
                     "value": quantity * bar.close * rate,
+                    "cost": costs.get(symbol, 0.0),
                     "date": bar.date,
                 }
             )

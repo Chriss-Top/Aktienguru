@@ -45,6 +45,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json(200, service.dashboard())
             if path.startswith("/api/stocks/"):
                 return self.json(200, service.detail(path.split("/")[-1]))
+            if path.startswith("/api/quote/"):
+                return self.json(200, service.quote(path.split("/")[-1]))
             if path == "/api/portfolios":
                 return self.json(200, service.portfolios())
             if path == "/api/predictions":

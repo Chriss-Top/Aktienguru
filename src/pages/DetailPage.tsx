@@ -1,14 +1,28 @@
 import { useEffect, useState } from "react";
-import {
-  ArrowUpRight,
-  BookOpen,
-  ChevronLeft,
-  Database,
-  Plus,
-} from "lucide-react";
-import { api, date, money, percent } from "../api";
+import { ArrowUpRight, BookOpen, ChevronLeft, Plus } from "lucide-react";
+import { api, date, decimal, money, percent } from "../api";
 import { Chart, Change, ErrorBox, Loading, Score, Stat } from "../components";
-import type { Detail } from "../types";
+import type { Detail, Point } from "../types";
+/** Facts derived only from the adjusted series that is already on screen. */
+function yearFigures(points: Point[], volatility: number) {
+  const values = points.slice(-252).map((p) => p.value ?? 0),
+    last = values.at(-1) ?? 0,
+    high = Math.max(...values),
+    low = Math.min(...values);
+  let peak = 0,
+    drawdown = 0;
+  for (const v of values) {
+    peak = Math.max(peak, v);
+    drawdown = Math.min(drawdown, v / peak - 1);
+  }
+  return [
+    ["Rendite", percent((last / values[0] - 1) * 100)],
+    ["Hoch / Tief", `${decimal(high)} / ${decimal(low)}`],
+    ["Abstand zum Hoch", percent((last / high - 1) * 100)],
+    ["Größter Rückgang", percent(drawdown * 100)],
+    ["Volatilität (60 Tage, p. a.)", decimal(volatility, 1) + " %"],
+  ];
+}
 export function DetailPage({
   symbol,
   onTrade,
@@ -142,7 +156,7 @@ export function DetailPage({
                   <div>
                     <span>{label}</span>
                     <strong>
-                      {stock.components[key].toFixed(1)} / {max}
+                      {decimal(stock.components[key], 1)} / {max}
                     </strong>
                   </div>
                   <div className="factor-track">
@@ -160,48 +174,55 @@ export function DetailPage({
               </a>
             </section>
             <section className="panel">
-              <h2>Fundamentale Kennzahlen</h2>
-              {stock.fundamentals.error ? (
-                <div className="inline-note">
-                  <Database size={20} />
-                  <p>
-                    Der Anbieter stellt fundamentale Daten derzeit nicht bereit.
-                    Kurs-Gewinn-Verhältnis, Marktkapitalisierung und
-                    Dividendenrendite bleiben leer.
-                    <br />
-                    <small>{String(stock.fundamentals.error)}</small>
-                  </p>
-                </div>
-              ) : (
-                <dl className="fundamentals">
-                  {[
-                    ["marketCap", "Marktkapitalisierung"],
-                    ["trailingPE", "KGV (historisch)"],
-                    ["forwardPE", "KGV (erwartet)"],
-                    ["priceToBook", "Kurs-Buchwert"],
-                    ["dividendYield", "Dividendenrendite"],
-                    ["epsTrailingTwelveMonths", "Gewinn je Aktie"],
-                  ].map(([key, label]) => (
-                    <div key={key}>
-                      <dt>{label}</dt>
-                      <dd>
-                        {typeof stock.fundamentals[key] === "number"
-                          ? key === "marketCap"
-                            ? money(stock.fundamentals[key], stock.currency)
-                            : stock.fundamentals[key].toLocaleString("de-DE", {
-                                maximumFractionDigits: 2,
-                              }) + (key === "dividendYield" ? " %" : "")
-                          : "Nicht verfügbar"}
-                      </dd>
-                    </div>
-                  ))}
-                </dl>
-              )}
+              <h2>Kennzahlen der letzten 12 Monate</h2>
+              <dl className="fundamentals">
+                {yearFigures(stock.history, stock.volatility).map(([k, v]) => (
+                  <div key={k}>
+                    <dt>{k}</dt>
+                    <dd>{v}</dd>
+                  </div>
+                ))}
+              </dl>
               <p className="fineprint">
-                Quelle: {String(stock.fundamentals.source)} · Abruf{" "}
-                {date(String(stock.fundamentals.fetched_at))}. Keine
-                historischen Fundamentaldaten im Backtest.
+                252 Handelstage, bereinigt um Dividenden und Splits, in{" "}
+                {stock.currency}.
               </p>
+              {!stock.fundamentals.error && (
+                <>
+                  <h3>Fundamentale Kennzahlen</h3>
+                  <dl className="fundamentals">
+                    {[
+                      ["marketCap", "Marktkapitalisierung"],
+                      ["trailingPE", "KGV (historisch)"],
+                      ["forwardPE", "KGV (erwartet)"],
+                      ["priceToBook", "Kurs-Buchwert"],
+                      ["dividendYield", "Dividendenrendite"],
+                      ["epsTrailingTwelveMonths", "Gewinn je Aktie"],
+                    ].map(([key, label]) => (
+                      <div key={key}>
+                        <dt>{label}</dt>
+                        <dd>
+                          {typeof stock.fundamentals[key] === "number"
+                            ? key === "marketCap"
+                              ? money(stock.fundamentals[key], stock.currency)
+                              : stock.fundamentals[key].toLocaleString(
+                                  "de-DE",
+                                  {
+                                    maximumFractionDigits: 2,
+                                  },
+                                ) + (key === "dividendYield" ? " %" : "")
+                            : "Nicht verfügbar"}
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
+                  <p className="fineprint">
+                    Quelle: {String(stock.fundamentals.source)} · Abruf{" "}
+                    {date(String(stock.fundamentals.fetched_at))}. Fließt nicht
+                    in Score oder Backtest ein.
+                  </p>
+                </>
+              )}
             </section>
           </div>
           <div className="detail-columns">

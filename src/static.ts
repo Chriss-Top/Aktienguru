@@ -7,9 +7,11 @@ import type {
   Prediction,
   Backtest,
   Point,
+  Quote,
   Trade,
 } from "./types";
 import { UNIVERSE } from "./types";
+import { isStale } from "./api";
 type Bar = {
   date: string;
   close: number;
@@ -54,9 +56,11 @@ async function market(refresh = false) {
               "Der öffentliche Kursdatenstand ist momentan nicht verfügbar.",
             );
           const d = (await r.json()) as Market;
-          if (d.schema !== 1 || !d.series?.SPY || !d.series?.["EURUSD=X"])
-            throw Error("Ungültiger Kursdatenstand.");
-          return d;
+          if (d.schema !== 2 || !d.series?.SPY || !d.series?.["EURUSD=X"])
+            throw Error(
+              "Der Kursdatenstand passt nicht zu dieser Version. Bitte lade die Seite neu.",
+            );
+          return hydrate(d);
         })
         .catch((e) => {
           marketPromise = undefined;
@@ -66,6 +70,103 @@ async function market(refresh = false) {
           loadingMarket = false;
         }));
   return marketPromise;
+}
+/** The published file holds each price series once; derive chart data from it. */
+function hydrate(m: Market): Market {
+  m.dashboard.stocks = m.dashboard.stocks.map((s) => ({
+    ...s,
+    history: m.series[s.symbol].bars.map((b) => ({
+      date: b.date,
+      value: b.adjusted,
+    })),
+  }));
+  for (const s of m.dashboard.stocks)
+    m.details[s.symbol] = { ...s, ...m.details[s.symbol] };
+  return m;
+}
+const isRecord = (x: unknown): x is Record<string, unknown> =>
+  typeof x === "object" && x !== null && !Array.isArray(x);
+const isDay = (x: unknown) =>
+  typeof x === "string" &&
+  /^\d{4}-\d{2}-\d{2}$/.test(x) &&
+  !Number.isNaN(Date.parse(x));
+const positive = (x: unknown) =>
+  typeof x === "number" && Number.isFinite(x) && x > 0;
+const finite = (x: unknown) => typeof x === "number" && Number.isFinite(x);
+/** Backups are user-supplied files: check everything the app relies on. */
+function isState(x: unknown): x is State {
+  if (
+    !isRecord(x) ||
+    x.schema !== 1 ||
+    !Array.isArray(x.portfolios) ||
+    !Array.isArray(x.predictions)
+  )
+    return false;
+  const known = (s: unknown) => typeof s === "string" && s in UNIVERSE;
+  const portfolios = x.portfolios.every(
+    (p) =>
+      isRecord(p) &&
+      typeof p.id === "string" &&
+      typeof p.name === "string" &&
+      (p.kind === "personal" || p.kind === "guru") &&
+      typeof p.active === "boolean" &&
+      typeof p.created_at === "string" &&
+      Array.isArray(p.trades) &&
+      p.trades.every(
+        (t) =>
+          isRecord(t) &&
+          typeof t.id === "string" &&
+          known(t.symbol) &&
+          (t.side === "buy" || t.side === "sell") &&
+          positive(t.quantity) &&
+          positive(t.price) &&
+          positive(t.fx) &&
+          t.currency === "USD" &&
+          finite(t.fee) &&
+          isDay(t.date) &&
+          typeof t.created_at === "string",
+      ) &&
+      (p.stopped_date === undefined || isDay(p.stopped_date)) &&
+      (p.frozen === undefined ||
+        (isRecord(p.frozen) &&
+          Array.isArray(p.frozen.trades) &&
+          Array.isArray(p.frozen.curve) &&
+          p.frozen.curve.every((c) => isRecord(c) && isDay(c.date)) &&
+          Array.isArray(p.frozen.holdings) &&
+          p.frozen.holdings.every(
+            (h) =>
+              isRecord(h) &&
+              known(h.symbol) &&
+              positive(h.quantity) &&
+              positive(h.price) &&
+              h.currency === "USD" &&
+              finite(h.value),
+          ))),
+  );
+  return (
+    portfolios &&
+    x.portfolios.filter((p) => p.id === "personal" && p.kind === "personal")
+      .length === 1 &&
+    x.predictions.every(
+      (p) =>
+        isRecord(p) &&
+        known(p.symbol) &&
+        isDay(p.cutoff) &&
+        finite(p.id) &&
+        finite(p.score) &&
+        [20, 60, 200].includes(p.horizon as number) &&
+        typeof p.created_at === "string" &&
+        typeof p.model === "string" &&
+        typeof p.hypothesis === "string" &&
+        typeof p.direction === "string" &&
+        (p.outcome === null ||
+          (isRecord(p.outcome) &&
+            isDay(p.outcome.date) &&
+            finite(p.outcome.return_pct) &&
+            finite(p.outcome.benchmark_return_pct) &&
+            finite(p.outcome.excess_pct))),
+    )
+  );
 }
 function read(): State {
   const raw = localStorage.getItem(KEY);
@@ -132,16 +233,17 @@ function commonDay(m: Market, symbols: string[]) {
     .sort()[0];
 }
 function fresh(day: string) {
-  if (Date.now() - Date.parse(day + "T23:59:59Z") > 5 * 86400000)
+  if (isStale(day))
     throw Error(
-      "Der öffentliche Kursdatenstand ist älter als fünf Tage. Neue Transaktionen und aktuelle Bewertungen sind gesperrt, bis der Betreiber ihn aktualisiert.",
+      "Der Kursdatenstand ist älter als fünf Tage. Neue Aufträge sind gesperrt, bis neue Kurse veröffentlicht sind; dein Portfolio bleibt zum letzten Kurstag bewertet.",
     );
 }
 function replay(p: Stored, m: Market, date: string) {
   let cash = CAPITAL,
     dividends = 0,
     fees = 0;
-  const holdings: Record<string, number> = {};
+  const holdings: Record<string, number> = {},
+    costs: Record<string, number> = {}; // EUR incl. fees, average-cost method
   const trades = p.trades.filter((t) => t.date <= date);
   if (!trades.length)
     return { cash, dividends, fees, value: cash, return_pct: 0, holdings: [] };
@@ -173,8 +275,15 @@ function replay(p: Stored, m: Market, date: string) {
       dividends += amount;
     }
     for (const t of trades.filter((t) => t.date === day)) {
-      const sign = t.side === "buy" ? 1 : -1;
-      holdings[t.symbol] = (holdings[t.symbol] ?? 0) + sign * t.quantity;
+      const sign = t.side === "buy" ? 1 : -1,
+        held = holdings[t.symbol] ?? 0;
+      if (sign === 1)
+        costs[t.symbol] =
+          (costs[t.symbol] ?? 0) + t.quantity * t.price * t.fx + t.fee;
+      else if (held > 0)
+        costs[t.symbol] =
+          (costs[t.symbol] ?? 0) * Math.max(0, 1 - t.quantity / held);
+      holdings[t.symbol] = held + sign * t.quantity;
       cash -= sign * t.quantity * t.price * t.fx + t.fee;
       fees += t.fee;
     }
@@ -192,6 +301,7 @@ function replay(p: Stored, m: Market, date: string) {
         currency: s.currency,
         fx: rate,
         value: quantity * b.close * rate,
+        cost: costs[symbol] ?? 0,
         date: b.date,
       };
     });
@@ -224,7 +334,6 @@ function value(p: Stored, m: Market): Portfolio {
   if (p.frozen) return { ...p.frozen };
   try {
     const day = commonDay(m, [...new Set(p.trades.map((t) => t.symbol))]);
-    if (p.trades.length) fresh(day);
     return {
       ...p,
       ...replay(p, m, day),
@@ -236,6 +345,28 @@ function value(p: Stored, m: Market): Portfolio {
     return { ...p, holdings: [], curve: [], error: (e as Error).message };
   }
 }
+/** Execution terms for one symbol; preview and order share this path. */
+function quote(p: Stored, m: Market, symbol: string): Quote {
+  if (!Object.hasOwn(UNIVERSE, symbol) || !m.series[symbol])
+    throw Error("Aktie nicht unterstützt.");
+  const day = commonDay(m, [
+    ...new Set([...p.trades.map((t) => t.symbol), symbol]),
+  ]);
+  fresh(day);
+  if (p.trades.some((t) => t.date > day))
+    throw Error("Datenstand liegt vor der letzten Transaktion.");
+  const state = replay(p, m, day),
+    s = m.series[symbol];
+  return {
+    symbol,
+    price: bar(s, day).close,
+    currency: s.currency,
+    fx: fx(m, s.currency, day),
+    date: day,
+    cash: state.cash,
+    held: state.holdings.find((h) => h.symbol === symbol)?.quantity ?? 0,
+  };
+}
 function execute(
   p: Stored,
   m: Market,
@@ -244,7 +375,6 @@ function execute(
   quantity: number,
 ) {
   if (
-    !UNIVERSE[symbol] ||
     !["buy", "sell"].includes(side) ||
     !Number.isFinite(quantity) ||
     quantity <= 0 ||
@@ -252,35 +382,25 @@ function execute(
   )
     throw Error("Ungültiger virtueller Auftrag.");
   if (!p.active) throw Error("Dieses Portfolio ist beendet.");
-  const day = commonDay(m, [
-    ...new Set([...p.trades.map((t) => t.symbol), symbol]),
-  ]);
-  fresh(day);
-  if (p.trades.some((t) => t.date > day))
-    throw Error("Datenstand liegt vor der letzten Transaktion.");
-  const state = replay(p, m, day),
-    s = m.series[symbol],
-    b = bar(s, day),
-    rate = fx(m, s.currency, day),
-    amount = quantity * b.close * rate,
+  const q = quote(p, m, symbol),
+    amount = quantity * q.price * q.fx,
     fee = Math.max(1, amount * 0.001);
-  if (side === "buy" && amount + fee > state.cash + 1e-8)
+  if (side === "buy" && amount + fee > q.cash + 1e-8)
     throw Error("Nicht genügend virtuelles Guthaben einschließlich Gebühren.");
-  const held = state.holdings.find((h) => h.symbol === symbol)?.quantity ?? 0;
-  if (side === "sell" && quantity > held + 1e-8)
+  if (side === "sell" && quantity > q.held + 1e-8)
     throw Error("Nicht genügend Aktien.");
-  if (side === "sell" && state.cash + amount - fee < 0)
+  if (side === "sell" && q.cash + amount - fee < 0)
     throw Error("Verkauf deckt die Gebühr nicht.");
   const trade: Trade = {
     id: crypto.randomUUID(),
     symbol,
     side,
     quantity,
-    price: b.close,
-    currency: s.currency,
-    fx: rate,
+    price: q.price,
+    currency: q.currency,
+    fx: q.fx,
     fee,
-    date: day,
+    date: q.date,
     created_at: new Date().toISOString(),
   };
   p.trades.push(trade);
@@ -379,6 +499,21 @@ export async function staticApi(
       monitoring: false,
     };
   if (path === "/predictions" && input === undefined) return read().predictions;
+  if (path === "/backup") return read();
+  if (path === "/restore") {
+    if (!isState(input))
+      throw Error(
+        "Diese Datei ist keine gültige Guru-Sicherung. Deine Daten wurden nicht verändert.",
+      );
+    write(input);
+    return { ok: true };
+  }
+  if (path === "/reset") {
+    const state = read();
+    state.portfolios.find((p) => p.id === "personal")!.trades = [];
+    write(state);
+    return { ok: true };
+  }
   const m = await market(path === "/dashboard");
   if (path === "/dashboard") return m.dashboard;
   if (path.startsWith("/stocks/")) {
@@ -386,6 +521,12 @@ export async function staticApi(
     if (!stock) throw Error("Aktie nicht unterstützt.");
     return stock;
   }
+  if (path.startsWith("/quote/"))
+    return quote(
+      read().portfolios.find((p) => p.id === "personal")!,
+      m,
+      path.split("/").at(-1)!,
+    );
   if (path === "/backtest") {
     const b = input as { symbol: string; fee_bps: number };
     return backtest(m, b.symbol, b.fee_bps);
@@ -435,6 +576,7 @@ export async function staticApi(
     if (!p?.active) throw Error("Kein aktives Guru-Portfolio.");
     const v = value(p, m);
     if (v.error) throw Error(v.error);
+    fresh(v.date!);
     p.active = false;
     p.stopped_date = v.date;
     p.frozen = { ...v, active: false };

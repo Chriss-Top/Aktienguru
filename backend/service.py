@@ -76,7 +76,9 @@ class GuruService:
             else "Mittelfristiges Momentum ist negativ",
         ]
         result["risks"] = [
-            f"Historische annualisierte Volatilität: {result['volatility']:.1f} %",
+            f"Historische annualisierte Volatilität: {result['volatility']:.1f} %".replace(
+                ".", ","
+            ),
             "Einzelaktien- und USD/EUR-Währungsrisiko",
             "Momentum kann abrupt drehen; Fundamentaldaten gehen nicht in den Score ein.",
         ]
@@ -127,6 +129,37 @@ class GuruService:
             result.append(item)
         return result
 
+    def _quote(self, p, symbol):
+        """Execution terms for one symbol; preview and order share this path."""
+        if symbol not in UNIVERSE:
+            raise DomainError("Aktie nicht im unterstützten Universum.")
+        # _market only reads symbol fields; the execution date uses common complete days.
+        series, fx, _, day = self._market(
+            dict(p, trades=p["trades"] + [{"symbol": symbol}])
+        )
+        if p["trades"] and day < max(t["date"] for t in p["trades"]):
+            raise DomainError("Kursdaten liegen vor der letzten Transaktion.")
+        state = replay(p, series, fx, day)
+        s = series[symbol]
+        return {
+            "symbol": symbol,
+            "price": asof(s, day).close,
+            "currency": s.currency,
+            "fx": euro_rate(s.currency, day, fx),
+            "date": day,
+            "source": s.source,
+            "cash": state["cash"],
+            "held": next(
+                (x["quantity"] for x in state["holdings"] if x["symbol"] == symbol), 0
+            ),
+        }
+
+    def quote(self, symbol):
+        p = next(
+            p for p in self.repository.load("portfolios") if p["id"] == "personal"
+        )
+        return self._quote(p, symbol)
+
     def _execute(self, p, symbol, side, quantity):
         if symbol not in UNIVERSE or side not in ("buy", "sell"):
             raise DomainError("Ungültige Aktie oder Auftragsart.")
@@ -141,28 +174,16 @@ class GuruService:
             )
         if not p["active"]:
             raise DomainError("Dieses Portfolio ist beendet.")
-        series, fx, bm, day = self._market(
-            dict(p, trades=p["trades"] + [{"symbol": symbol}])
-        )
-        # _market only reads symbol fields; the execution date uses common complete days.
-        if p["trades"] and day < max(t["date"] for t in p["trades"]):
-            raise DomainError("Kursdaten liegen vor der letzten Transaktion.")
-        state = replay(p, series, fx, day)
-        s = series[symbol]
-        bar = asof(s, day)
-        rate = euro_rate(s.currency, day, fx)
-        amount = quantity * bar.close * rate
+        q = self._quote(p, symbol)
+        amount = quantity * q["price"] * q["fx"]
         fee = max(MIN_FEE, amount * FEE_RATE)
-        if side == "buy" and amount + fee > state["cash"] + 1e-8:
+        if side == "buy" and amount + fee > q["cash"] + 1e-8:
             raise DomainError(
                 "Nicht genügend virtuelles Guthaben einschließlich Gebühren."
             )
-        held = next(
-            (x["quantity"] for x in state["holdings"] if x["symbol"] == symbol), 0
-        )
-        if side == "sell" and quantity > held + 1e-8:
+        if side == "sell" and quantity > q["held"] + 1e-8:
             raise DomainError("Nicht genügend Aktien. Leerverkäufe sind deaktiviert.")
-        if side == "sell" and amount - fee + state["cash"] < 0:
+        if side == "sell" and amount - fee + q["cash"] < 0:
             raise DomainError("Verkauf deckt die Mindestgebühr nicht.")
         p["trades"].append(
             {
@@ -170,13 +191,13 @@ class GuruService:
                 "symbol": symbol,
                 "side": side,
                 "quantity": quantity,
-                "price": bar.close,
-                "currency": s.currency,
-                "fx": rate,
+                "price": q["price"],
+                "currency": q["currency"],
+                "fx": q["fx"],
                 "fee": fee,
-                "date": day,
+                "date": q["date"],
                 "created_at": now(),
-                "source": s.source,
+                "source": q["source"],
             }
         )
 

@@ -3,7 +3,7 @@
 import copy
 import tempfile
 import unittest
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -13,6 +13,7 @@ from backend.portfolio import replay
 from backend.provider import YahooProvider
 from backend.repository import SQLiteRepository
 from backend.service import GuruService
+from scripts.export_pages import align, build_payload, write
 
 
 class FixtureProvider:
@@ -160,6 +161,47 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(s.bars[50].dividend, 1)
         self.assertEqual(s.bars[100].split, 2)
 
+    def test_fx_candles_use_london_trading_day(self):
+        # Midnight in London is 23:00 UTC of the previous day during summer time.
+        start = datetime(2025, 6, 1, 23, tzinfo=UTC)  # Monday 2025-06-02 in London
+        stamps = [int((start + timedelta(days=i)).timestamp()) for i in range(130)]
+        winter = datetime(2024, 11, 4, tzinfo=UTC)
+        stamps = [
+            int((winter + timedelta(days=i)).timestamp()) for i in range(140)
+        ] + stamps
+        values = [1.1] * len(stamps)
+        r = {
+            "timestamp": stamps,
+            "meta": {"currency": "USD", "exchangeTimezoneName": "Europe/London"},
+            "indicators": {
+                "quote": [{"close": values}],
+                "adjclose": [{"adjclose": values}],
+            },
+        }
+        # 270 calendar days would leave fewer than 210 weekdays: append more.
+        while len(r["timestamp"]) < 320:
+            r["timestamp"].append(r["timestamp"][-1] + 86400)
+            values.append(1.1)
+        dates = [b.date for b in YahooProvider.normalize("EURUSD=X", r).bars]
+        self.assertIn("2024-11-04", dates)
+        self.assertIn("2025-06-02", dates)
+        self.assertNotIn("2025-06-01", dates)
+        self.assertTrue(all(date.fromisoformat(d).weekday() < 5 for d in dates))
+
+    def test_average_cost_includes_fee_and_shrinks_on_sale(self):
+        day = "2024-01-02"
+        s = Series("MSFT", "USD", [Bar(day, 100, 100)], now())
+        fx = Series("EURUSD=X", "USD", [Bar(day, 1, 1)], now())
+        base = {"symbol": "MSFT", "date": day, "price": 100, "fx": 1, "fee": 1}
+        p = {
+            "trades": [
+                dict(base, side="buy", quantity=4),
+                dict(base, side="sell", quantity=1),
+            ]
+        }
+        position = replay(p, {"MSFT": s}, fx, day)["holdings"][0]
+        self.assertAlmostEqual(position["cost"], 401 * 3 / 4)
+
     def test_missing_adjusted_prices_not_synthesized(self):
         with self.assertRaises(DomainError):
             YahooProvider.normalize(
@@ -193,6 +235,17 @@ class ServiceTests(unittest.TestCase):
         p = restarted.portfolios()[0]
         self.assertEqual(p["holdings"][0]["quantity"], 1)
         self.assertEqual(len(p["trades"]), 2)
+
+    def test_quote_matches_execution(self):
+        quote = self.service.quote("MSFT")
+        self.assertEqual((quote["cash"], quote["held"]), (100000, 0))
+        self.service.trade("MSFT", "buy", 3)
+        trade = self.service.portfolios()[0]["trades"][0]
+        for key in ("price", "fx", "date", "currency"):
+            self.assertEqual(trade[key], quote[key])
+        self.assertEqual(self.service.quote("MSFT")["held"], 3)
+        with self.assertRaises(DomainError):
+            self.service.quote("NOPE")
 
     def test_failed_provider_creates_no_transaction(self):
         with patch.object(self.provider, "series", side_effect=DomainError("offline")):
@@ -250,6 +303,30 @@ class ServiceTests(unittest.TestCase):
         p = self.service.portfolios()[0]
         self.assertAlmostEqual(p["curve"][0]["benchmark"], 100000)
         self.assertEqual(p["curve"][0]["date"], p["trades"][0]["date"])
+
+
+class ExportTests(unittest.TestCase):
+    def setUp(self):
+        self.series = FixtureProvider().data
+
+    def test_common_cutoff_when_fx_day_is_still_open(self):
+        self.series["EURUSD=X"].bars.pop()
+        expected = self.series["EURUSD=X"].bars[-1].date
+        self.assertEqual({s.bars[-1].date for s in align(self.series).values()}, {expected})
+        payload = build_payload(self.series)
+        self.assertEqual({s["date"] for s in payload["dashboard"]["stocks"]}, {expected})
+        self.assertEqual(set(payload["series"]), {*UNIVERSE, "SPY", "EURUSD=X"})
+
+    def test_older_or_equal_snapshot_never_replaces_published_data(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "market.json"
+            self.assertTrue(write(build_payload(self.series), target))
+            before = target.read_bytes()
+            self.assertFalse(write(build_payload(self.series), target))
+            for s in self.series.values():
+                s.bars.pop()
+            self.assertFalse(write(build_payload(self.series), target))
+            self.assertEqual(target.read_bytes(), before)
 
 
 if __name__ == "__main__":

@@ -50,3 +50,11 @@ export const date = (s: string | undefined) =>
         { day: "2-digit", month: "short", year: "numeric" },
       )
     : "—";
+/** Older closing prices still show valuations but block new orders. */
+export const isStale = (day: string) =>
+  Date.now() - Date.parse(day + "T23:59:59Z") > 5 * 86400000;
+export const decimal = (n: number, digits = 2) =>
+  n.toLocaleString("de-DE", {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  });
