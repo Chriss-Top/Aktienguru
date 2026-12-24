@@ -86,7 +86,7 @@ def build_payload(series):
     }
 
 
-def fetch(provider, symbols, attempts=3, pause=20):
+def fetch(provider, symbols, attempts=4, pause=60):
     """Retry a few times with pauses; a persistent failure aborts the export."""
     from backend.models import DomainError
 

@@ -20,7 +20,7 @@ Falls Pages in einer Kopie des Repositories noch nicht eingerichtet ist: **Setti
 
 ### Automatische Kursdaten
 
-`.github/workflows/market-data.yml` läuft Dienstag bis Samstag früh (UTC), testet, exportiert die Kurse und committet sie nach `main`, wenn es einen neuen Kurstag gibt. Danach stößt er den Pages-Build an. Voraussetzungen: Die Datei liegt auf `main` und GitHub Actions ist aktiviert. Sofort starten: **Actions → Kursdaten aktualisieren → Run workflow**. Schlägt der Abruf bei Yahoo fehl, bleibt der alte Stand erhalten und der Lauf wird rot.
+`.github/workflows/market-data.yml` läuft Dienstag bis Samstag früh (UTC), testet, exportiert die Kurse und committet sie nach `main`, wenn es einen neuen Kurstag gibt. Danach stößt er den Pages-Build an. Voraussetzungen: Die Datei liegt auf `main` und GitHub Actions ist aktiviert. Sofort starten: **Actions → Kursdaten aktualisieren → Run workflow**. Schlägt der Abruf bei Yahoo fehl, bleibt der alte Stand erhalten und der Lauf wird rot. Yahoo kann Cloud-Adressen mit HTTP 429 begrenzen. Dann hilft der manuelle Export vom eigenen Rechner (nächster Abschnitt).
 
 ### Kursdaten manuell erneuern
 
