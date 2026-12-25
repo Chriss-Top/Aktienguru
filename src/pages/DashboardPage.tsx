@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Activity,
   ArrowRight,
@@ -13,23 +13,39 @@ import {
   Sparkles,
   Target,
 } from "lucide-react";
-import { date, money } from "../api";
+import { api, date, money, percent } from "../api";
 import { Change, Loading, Score, Stat, Empty } from "../components";
-import type { Dashboard } from "../types";
+import type { Dashboard, Portfolio } from "../types";
 import { UNIVERSE } from "../types";
 export function DashboardPage({
   data,
   loading,
   query,
   setQuery,
+  revision,
   onTrade,
 }: {
   data: Dashboard | null;
   loading: boolean;
   query: string;
   setQuery: (s: string) => void;
+  revision: number;
   onTrade: (s: string) => void;
 }) {
+  const [mine, setMine] = useState<Portfolio | null>(null);
+  useEffect(() => {
+    let live = true;
+    api<Portfolio[]>("/portfolios")
+      .then((all) => {
+        if (live) setMine(all.find((p) => p.kind === "personal") ?? null);
+      })
+      .catch(() => {
+        if (live) setMine(null);
+      });
+    return () => {
+      live = false;
+    };
+  }, [revision]);
   const [sort, setSort] = useState("score"),
     [sector, setSector] = useState("Alle Sektoren");
   const stocks = data?.stocks ?? [];
@@ -74,12 +90,18 @@ export function DashboardPage({
           }
           foot="Total Return über 200 Handelstage"
         />
-        <Stat
-          label="Dein virtuelles Startkapital"
-          value="100.000 €"
-          foot="Lernen ohne echtes Kapitalrisiko"
-          accent
-        />
+        <a href="#portfolio" className="stat-link">
+          <Stat
+            label="Dein Portfolio"
+            value={money(mine?.error ? undefined : mine?.value)}
+            foot={
+              mine?.trades.length
+                ? `${percent(mine.error ? undefined : mine.return_pct)} seit Start · ansehen →`
+                : "Virtuelles Startkapital · loslegen →"
+            }
+            accent
+          />
+        </a>
       </div>
       {available && !!data?.errors.length && (
         <div className="info-strip">
@@ -153,7 +175,9 @@ export function DashboardPage({
                     <tr>
                       <th>UNTERNEHMEN</th>
                       <th>KURS</th>
-                      <th>GURU-SCORE</th>
+                      <th>
+                        <span className="wide-only">GURU-</span>SCORE
+                      </th>
                       <th>1 MONAT</th>
                       <th>~10 MONATE</th>
                       <th />

@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import {
   ArrowUpRight,
   BookOpen,
-  ChevronDown,
   ChevronRight,
   FlaskConical,
   LayoutDashboard,
@@ -10,9 +9,10 @@ import {
   RefreshCw,
   ShieldCheck,
   Sparkles,
+  TriangleAlert,
   Wallet,
 } from "lucide-react";
-import { api } from "./api";
+import { api, date, isStale } from "./api";
 import { ErrorBox } from "./components";
 import type { Dashboard } from "./types";
 import { DashboardPage } from "./pages/DashboardPage";
@@ -51,14 +51,26 @@ export function App() {
       side: "buy" | "sell";
     } | null>(null),
     [portfolioRevision, setPortfolioRevision] = useState(0),
-    [apiHealthy, setApiHealthy] = useState(false);
+    [apiHealthy, setApiHealthy] = useState(false),
+    [toast, setToast] = useState<{ text: string; link?: boolean } | null>(null);
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 7000);
+    return () => clearTimeout(t);
+  }, [toast]);
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [route]);
   useEffect(() => {
     let live = true;
     setLoading(true);
     setError("");
     api<Dashboard>("/dashboard")
       .then((d) => {
-        if (live) setDashboard(d);
+        if (!live) return;
+        setDashboard(d);
+        if (refresh && d.stocks[0])
+          setToast({ text: `Kurse vom ${date(d.stocks[0].date)} geladen.` });
       })
       .catch((e) => {
         if (live) setError(e.message);
@@ -75,6 +87,11 @@ export function App() {
       .then((d) => setApiHealthy(d.status === "ok"))
       .catch(() => setApiHealthy(false));
   }, []);
+  const day = dashboard?.stocks[0]?.date;
+  const changed = (text: string) => {
+    setToast({ text });
+    setPortfolioRevision((r) => r + 1);
+  };
   const page = route.startsWith("stock/")
     ? "Analyse"
     : nav.find((n) => n[0] === route)?.[1] || "Methodik";
@@ -91,25 +108,17 @@ export function App() {
           </span>
           guru<span className="brand-point">.</span>
         </a>
-        <div className="workspace">
-          <span className="workspace-icon">P</span>
-          <div>
-            Persönlicher Workspace<small>Virtuelles Investieren</small>
-          </div>
-          <ChevronDown size={14} />
-        </div>
-        <p className="nav-caption">WORKSPACE</p>
         <nav>
           {nav.map(([id, label, Icon]) => (
             <a
               href={"#" + id}
               key={id}
               className={route === id ? "selected" : ""}
+              aria-current={route === id ? "page" : undefined}
               onClick={() => setMenu(false)}
             >
               <Icon size={18} />
               {label}
-              {id === "guru" && <span className="nav-new">NEU</span>}
             </a>
           ))}
         </nav>
@@ -214,27 +223,26 @@ export function App() {
               Aktualisieren
             </button>
           </div>
-          {__GURU_STATIC__ && (
-            <div className="info-strip">
-              <ShieldCheck size={18} />
-              <p>
-                <strong>Öffentliche Browser-Version.</strong> Echte Tageskurse,
-                kein Livefeed.{" "}
-                {dashboard?.stocks[0] && (
-                  <>
-                    Kurstag {dashboard.stocks[0].date}, Abruf{" "}
-                    {new Date(dashboard.stocks[0].fetched_at).toLocaleString(
-                      "de-DE",
-                    )}
-                    .{" "}
-                  </>
-                )}
-                Portfolios und Hypothesen bleiben ausschließlich in diesem
-                Browser. Kein Login, kein Geräteabgleich. Beim Löschen der
-                Website-Daten gehen sie verloren.
-              </p>
-            </div>
-          )}
+          {day &&
+            (isStale(day) ? (
+              <div className="data-status stale" role="alert">
+                <TriangleAlert size={17} />
+                <p>
+                  <strong>Kurse sind veraltet (Stand {date(day)}).</strong> Du
+                  kannst alles ansehen und auswerten. Käufe, Verkäufe und neue
+                  Hypothesen sind gesperrt, bis neue Kurse vorliegen.
+                </p>
+              </div>
+            ) : (
+              <div className="data-status">
+                <i className="status-dot" />
+                <p>
+                  Tagesschlusskurse vom {date(day)}.
+                  {__GURU_STATIC__ &&
+                    " Deine Portfolios werden nur in diesem Browser gespeichert."}
+                </p>
+              </div>
+            ))}
           {error && <ErrorBox message={error} retry={refreshData} />}
           {route === "dashboard" ? (
             <DashboardPage
@@ -242,6 +250,7 @@ export function App() {
               loading={loading}
               query={query}
               setQuery={setQuery}
+              revision={portfolioRevision}
               onTrade={(s) => setTrade({ symbol: s, side: "buy" })}
             />
           ) : route.startsWith("stock/") ? (
@@ -252,9 +261,11 @@ export function App() {
             />
           ) : route === "portfolio" || route === "guru" ? (
             <PortfolioPage
+              key={route}
               kind={route === "guru" ? "guru" : "personal"}
               revision={portfolioRevision}
               onTrade={(symbol, side) => setTrade({ symbol, side })}
+              onChange={changed}
             />
           ) : route === "backtest" ? (
             <BacktestPage />
@@ -269,19 +280,32 @@ export function App() {
               Research, keine Anlageberatung.
             </span>
             <span>
-              Guru v1.0 <i /> Kein Echtgeldhandel <i /> Keine behauptete
+              Guru v1.1 <i /> Kein Echtgeldhandel <i /> Keine behauptete
               Prognosegenauigkeit
             </span>
           </footer>
         </main>
       </div>
+      {toast && (
+        <div className="toast" role="status">
+          <span>{toast.text}</span>
+          {toast.link && (
+            <a href="#portfolio" onClick={() => setToast(null)}>
+              Zum Portfolio
+            </a>
+          )}
+          <button aria-label="Hinweis schließen" onClick={() => setToast(null)}>
+            ×
+          </button>
+        </div>
+      )}
       {trade && (
         <TradeModal
           initial={trade}
-          stocks={dashboard?.stocks ?? []}
           onClose={() => setTrade(null)}
-          onSuccess={() => {
+          onSuccess={(text) => {
             setTrade(null);
+            setToast({ text, link: route !== "portfolio" });
             setPortfolioRevision((r) => r + 1);
           }}
         />

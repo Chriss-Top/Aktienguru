@@ -3,10 +3,11 @@ import math
 import os
 import ssl
 import time
-from datetime import UTC, datetime
+from datetime import datetime
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .models import Bar, DomainError, Series, now
 from .repository import Repository
@@ -84,8 +85,16 @@ class YahooProvider:
             )
         events = result.get("events", {})
 
+        # Candles are stamped at the exchange's local midnight/open. EURUSD=X uses
+        # London time, so a UTC date would be one day early during summer time.
+        meta = result.get("meta", {})
+        try:
+            zone = ZoneInfo(meta.get("exchangeTimezoneName") or "UTC")
+        except (ZoneInfoNotFoundError, ValueError) as e:
+            raise DomainError("Zeitzone des Kursanbieters ist unbekannt.") from e
+
         def day(t):
-            return datetime.fromtimestamp(t, UTC).date().isoformat()
+            return datetime.fromtimestamp(t, zone).date().isoformat()
 
         splits = {
             day(x["date"]): float(x["numerator"]) / float(x["denominator"])
@@ -102,6 +111,11 @@ class YahooProvider:
             if not all(math.isfinite(v) and v > 0 for v in (close, adj)):
                 continue
             date = day(t)
+            # FX feeds expose a partial candle once trading resumes on Sunday.
+            if symbol.endswith("=X") and datetime.fromisoformat(date).weekday() >= 5:
+                continue
+            if bars and bars[-1].date == date:
+                bars.pop()
             # Yahoo close and dividends are normalized for subsequent splits. Undo
             # those factors for the historical execution/holdings ledger.
             factor = math.prod(r for d, r in splits.items() if d > date)
@@ -115,16 +129,13 @@ class YahooProvider:
                 )
             )
         # Never execute against a partly formed daily candle.
-        last = datetime.fromtimestamp(result["timestamp"][-1], UTC)
+        last = datetime.fromtimestamp(timestamps[-1], zone) if timestamps else None
         session_end = (
-            result.get("meta", {})
-            .get("currentTradingPeriod", {})
-            .get("regular", {})
-            .get("end", 0)
+            meta.get("currentTradingPeriod", {}).get("regular", {}).get("end", 0)
         )
         if (
             bars
-            and last.date() == datetime.now(UTC).date()
+            and last.date() == datetime.now(zone).date()
             and time.time() < session_end
         ):
             bars = [b for b in bars if b.date != last.date().isoformat()]

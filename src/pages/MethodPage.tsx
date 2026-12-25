@@ -29,15 +29,16 @@ export function MethodPage() {
           <h2>Öffentliche Website · persönliche Browserdaten</h2>
           <p>
             Diese Version arbeitet mit einem vom Betreiber veröffentlichten,
-            datierten Stand echter Kurshistorien. „Aktualisieren“ lädt diesen
-            Stand neu; es ruft keine aktuellen Börsenkurse ab. Neue Datenstände
-            werden nur manuell veröffentlicht. Portfolios und Prognosejournal
-            werden ausschließlich im lokalen Speicher dieses Browsers
-            gespeichert und nicht an GitHub übertragen. Kein Geräteabgleich oder
-            Backup; Website-Daten können gelöscht oder vom Geräteinhaber
-            bearbeitet werden. Das Journal ist deshalb kein
-            manipulationssicheres Archiv. Eine Anmeldung ist für diese lokale
-            Simulation nicht erforderlich.
+            datierten Stand echter Kurshistorien. Er wird nach jedem
+            US-Handelstag automatisch erneuert, sofern der Kursanbieter
+            erreichbar ist. „Aktualisieren“ lädt den zuletzt veröffentlichten
+            Stand; es ruft keine Echtzeitkurse ab. Portfolios und
+            Prognosejournal werden ausschließlich im lokalen Speicher dieses
+            Browsers gespeichert und nicht an GitHub übertragen. Es gibt keinen
+            Geräteabgleich, aber eine Sicherungsdatei unter „Mein Portfolio“.
+            Website-Daten können gelöscht oder vom Geräteinhaber bearbeitet
+            werden. Das Journal ist deshalb kein manipulationssicheres Archiv.
+            Eine Anmeldung ist für diese lokale Simulation nicht erforderlich.
           </p>
         </section>
       )}
@@ -68,8 +69,9 @@ export function MethodPage() {
               vollständiger oder historisch unverzerrter Marktquerschnitt.
             </li>
             <li>
-              Bei Ausfällen oder zu alten Daten werden Käufe und Bewertungen
-              gesperrt.
+              Sind die Kurse älter als fünf Tage, werden neue Aufträge gesperrt.
+              Die öffentliche Website zeigt Portfolios dann weiter zum letzten
+              Kurstag an.
             </li>
           </ul>
         </section>

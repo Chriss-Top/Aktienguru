@@ -7,18 +7,21 @@ import {
   ShieldCheck,
   Sparkles,
 } from "lucide-react";
-import { api, date, money, percent } from "../api";
-import { Chart, Empty, ErrorBox, Loading, Stat } from "../components";
+import { api, date, decimal, money, percent } from "../api";
+import { Change, Chart, Empty, ErrorBox, Loading, Stat } from "../components";
+import { BackupPanel } from "./BackupPanel";
 import type { Portfolio } from "../types";
 import { UNIVERSE } from "../types";
 export function PortfolioPage({
   kind,
   revision,
   onTrade,
+  onChange,
 }: {
   kind: "personal" | "guru";
   revision: number;
   onTrade: (symbol: string, side: "buy" | "sell") => void;
+  onChange: (message: string) => void;
 }) {
   const [items, setItems] = useState<Portfolio[]>([]),
     [loading, setLoading] = useState(true),
@@ -47,14 +50,23 @@ export function PortfolioPage({
     };
   }, [kind, revision, local]);
   const p = items.find((x) => x.id === selected) ?? items.at(-1);
+  const running = kind === "guru" ? items.find((x) => x.active) : undefined;
   async function guruAction() {
+    if (
+      running &&
+      !confirm(
+        "Experiment beenden? Die Bewertung wird endgültig eingefroren. Danach kannst du ein neues starten.",
+      )
+    )
+      return;
     setBusy(true);
     setError("");
     try {
       await api(
-        kind === "guru" && p?.active ? "/guru/stop" : "/guru/start",
-        p?.active ? { id: p.id } : {},
+        running ? "/guru/stop" : "/guru/start",
+        running ? { id: running.id } : {},
       );
+      setSelected(running?.id ?? "");
       setLocal((x) => x + 1);
     } catch (e) {
       setError((e as Error).message);
@@ -69,7 +81,7 @@ export function PortfolioPage({
         : undefined;
   return (
     <>
-      {error && <ErrorBox message={error} />}
+      {error && <ErrorBox title="Aktion nicht möglich" message={error} />}
       <div className="portfolio-toolbar">
         <div>
           <span className="pill">
@@ -100,17 +112,17 @@ export function PortfolioPage({
             <Sparkles size={16} />
             {busy
               ? "Wird geprüft …"
-              : p?.active
+              : running
                 ? "Experiment beenden"
                 : "Guru-Portfolio erstellen"}
           </button>
         ) : (
           <button
             className="button primary"
-            onClick={() => onTrade("MSFT", "buy")}
+            onClick={() => onTrade(p?.holdings[0]?.symbol ?? "MSFT", "buy")}
           >
             <Plus size={16} />
-            Transaktion anlegen
+            Kaufen oder verkaufen
           </button>
         )}
       </div>
@@ -169,8 +181,7 @@ export function PortfolioPage({
           <section className="panel">
             <div className="panel-heading">
               <h2>
-                Deine Positionen{" "}
-                <span className="count">{p.holdings.length}</span>
+                Positionen <span className="count">{p.holdings.length}</span>
               </h2>
               <span className="muted">
                 Beträge in EUR, Kurse in Heimatwährung
@@ -178,13 +189,15 @@ export function PortfolioPage({
             </div>
             {p.holdings.length ? (
               <div className="table-wrap">
-                <table>
+                <table className="holdings">
                   <thead>
                     <tr>
                       <th>UNTERNEHMEN</th>
                       <th>STÜCK</th>
                       <th>KURS</th>
                       <th>WERT IN EUR</th>
+                      <th>GEWINN / VERLUST</th>
+                      <th>ANTEIL</th>
                       <th />
                     </tr>
                   </thead>
@@ -210,6 +223,29 @@ export function PortfolioPage({
                         <td>{money(h.price, h.currency)}</td>
                         <td>
                           <strong>{money(h.value)}</strong>
+                          {h.cost !== undefined && (
+                            <small className="cell-date">
+                              Einstand {money(h.cost)}
+                            </small>
+                          )}
+                        </td>
+                        <td>
+                          {h.cost ? (
+                            <>
+                              <Change value={(h.value / h.cost - 1) * 100} />
+                              <small className="cell-date">
+                                {h.value >= h.cost ? "+" : ""}
+                                {money(h.value - h.cost)}
+                              </small>
+                            </>
+                          ) : (
+                            "—"
+                          )}
+                        </td>
+                        <td>
+                          {p.value
+                            ? decimal((h.value / p.value) * 100, 1) + " %"
+                            : "—"}
                         </td>
                         <td>
                           {kind === "personal" && (
@@ -293,7 +329,7 @@ export function PortfolioPage({
                           })}
                         </td>
                         <td>{money(t.price, t.currency)}</td>
-                        <td>{t.fx.toFixed(6)}</td>
+                        <td>{decimal(t.fx, 4)}</td>
                         <td>{money(t.fee)}</td>
                       </tr>
                     ))}
@@ -313,13 +349,17 @@ export function PortfolioPage({
           />
         </section>
       )}
+      {kind === "personal" && __GURU_STATIC__ && !loading && (
+        <BackupPanel onChange={onChange} />
+      )}
       <div className="info-strip">
         <ShieldCheck size={18} />
         <p>
-          Dividenden werden vereinfacht am Ex-Tag gutgeschrieben, Splits im
-          Bestand verarbeitet. SPY ist ein S&P-500-ETF als Benchmark-Proxy.
-          Keine Steuer- oder Slippage-Simulation. Bewertungsfehler werden
-          angezeigt, statt durch Ersatzwerte verdeckt.
+          Der Einstand enthält Kaufgebühren (Durchschnittskosten). Dividenden
+          werden vereinfacht am Ex-Tag gutgeschrieben, Splits im Bestand
+          verarbeitet. SPY ist ein S&P-500-ETF als Benchmark-Proxy. Keine
+          Steuer- oder Slippage-Simulation. Bewertungsfehler werden angezeigt,
+          statt durch Ersatzwerte verdeckt.
         </p>
       </div>
     </>

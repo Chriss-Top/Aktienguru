@@ -8,15 +8,19 @@ Moderne lokale Plattform für transparente Aktienanalyse und **ausschließlich v
 
 Keine Downloads, keine Skriptausführung auf deinem Computer und keine Installation. Die öffentliche Version zeigt echte, datierte Tageskurse. Sie benötigt keinen Python-Server beim Besucher. Python exportiert ausschließlich öffentliche Marktinformationen; die Browser-Version berechnet virtuelle Aufträge, Backtests und Bewertungen lokal.
 
-**Wichtig:** Portfolios und Hypothesen werden nur im Speicher dieses Browsers gespeichert, niemals in das öffentliche Repository hochgeladen. Kein Login, keine Synchronisierung und kein automatisches Backup. Beim Löschen der Website-Daten gehen sie verloren. Nutzer können ihren lokalen Speicher selbst bearbeiten; das Browserjournal ist kein manipulationssicheres Archiv.
+**Wichtig:** Portfolios und Hypothesen werden nur im Speicher dieses Browsers gespeichert, niemals in das öffentliche Repository hochgeladen. Kein Login und keine Synchronisierung. Beim Löschen der Website-Daten gehen sie verloren; unter „Mein Portfolio“ kannst du eine Sicherungsdatei herunterladen und auf jedem Gerät wieder einspielen. Nutzer können ihren lokalen Speicher selbst bearbeiten; das Browserjournal ist kein manipulationssicheres Archiv.
 
-Der Kursdatenstand ist sichtbar datiert und wird **manuell** erneuert. Der Aktualisieren-Knopf lädt den veröffentlichten Stand, keinen Livefeed. Neue Aufträge werden nach fünf Tagen ohne aktuellen Kursdatenstand gesperrt. Es gibt keine autonome Hintergrundüberwachung.
+Der Kursdatenstand ist sichtbar datiert und wird **automatisch** nach jedem US-Handelstag erneuert (siehe unten). Der Aktualisieren-Knopf lädt den veröffentlichten Stand, keinen Livefeed. Nach fünf Tagen ohne neue Kurse sind neue Aufträge gesperrt; Portfolios bleiben zum letzten Kurstag bewertet. Es gibt keine autonome Überwachung von Portfolios oder Prognosen.
 
 ### Website veröffentlichen
 
 GitHub Pages veröffentlicht bereits den Branch **main / (root)**. Deshalb enthält das Repository eine fertige `index.html` mit `assets/` und `data/`. `.nojekyll` verhindert eine zusätzliche Jekyll-Umwandlung. Der bearbeitbare Vite-Einstieg liegt separat in `web/index.html`. Jeder Push der gebauten Ausgabe auf `main` löst die bestehende Pages-Veröffentlichung aus.
 
 Falls Pages in einer Kopie des Repositories noch nicht eingerichtet ist: **Settings → Pages → Deploy from a branch → main → / (root)** auswählen. Kein separater Hostingdienst und kein API-Schlüssel erforderlich.
+
+### Automatische Kursdaten
+
+`.github/workflows/market-data.yml` läuft Dienstag bis Samstag früh (UTC), testet, exportiert die Kurse und committet sie nach `main`, wenn es einen neuen Kurstag gibt. Danach stößt er den Pages-Build an. Voraussetzungen: Die Datei liegt auf `main` und GitHub Actions ist aktiviert. Sofort starten: **Actions → Kursdaten aktualisieren → Run workflow**. Schlägt der Abruf bei Yahoo fehl, bleibt der alte Stand erhalten und der Lauf wird rot. Yahoo kann Cloud-Adressen mit HTTP 429 begrenzen. Dann hilft der manuelle Export vom eigenen Rechner (nächster Abschnitt).
 
 ### Kursdaten manuell erneuern
 
@@ -26,7 +30,7 @@ npm run publish:pages # Build und fertige Dateien für main / root erzeugen
 # public/data/market.json, data/, assets/ und index.html prüfen, committen und nach main pushen
 ```
 
-Ein Exportfehler überschreibt keinen bestehenden Stand. Die Ausgabe enthält nur Kurse, Corporate Actions, FX und Analysen. Keine Datenbankdatei und keine Nutzerdaten werden exportiert.
+Ein Exportfehler oder ein nicht neuerer Kurstag überschreibt keinen bestehenden Stand. Alle Reihen enden am selben gemeinsamen Kurstag. Die Ausgabe enthält nur Kurse, Corporate Actions, FX und Analysen. Keine Datenbankdatei und keine Nutzerdaten werden exportiert.
 
 ## Einfach starten: Mac-Download
 
@@ -117,7 +121,10 @@ Mindestens 201 gültige Kurstage sind mathematisch erforderlich, der Anbieterada
 - Yahoo normalisiert historische Rohkurse und Dividenden für spätere Splits. Der Adapter rekonstruiert die damaligen Ausführungskurse, damit die Bestandsbuchhaltung Splits nicht doppelt berücksichtigt. Bereinigte Kurse werden nur für Total-Return-Analyse verwendet.
 - USD-Werte und Dividenden werden mit **EURUSD=X** (USD je EUR) in EUR umgerechnet. FX-Effekte sind Bestandteil der EUR-Performance. Fehlende oder mehr als sieben Kalendertage entfernte historische Daten blockieren die Bewertung.
 - Benchmark: **SPY als investierbarer S&P-500-ETF-Proxy**, ab der ersten Transaktion, inklusive Dividendenwiederanlage und USD/EUR-Effekt. SPY hat keine zusätzlichen simulierten Handelsgebühren; Unterschiede zum Cash-Dividendenportfolio sind zu beachten. Die Benchmark ist angesichts des konzentrierten US-Universums sinnvoll, aber kein identisches Risikoprofil.
-- Mehr als fünf Kalendertage alte gemeinsame Schlusskurse sperren aktuelle Bewertung und Handel. Bei Datenfehlern bleiben gespeicherte Aufträge erhalten. Das verfügbare Fünfjahresarchiv begrenzt die spätere Rekonstruktion; für längere Nutzung ist ein dauerhaft gepflegtes Kursarchiv zu ergänzen.
+- Mehr als fünf Kalendertage alte gemeinsame Schlusskurse sperren den Handel. Die lokale Python-Version sperrt dann auch die Bewertung; die Website bewertet weiter zum letzten Kurstag.
+- Gewinn/Verlust je Position: aktueller EUR-Wert gegen Einstand nach der Durchschnittskostenmethode einschließlich Kaufgebühren, ohne Dividenden.
+- EUR/USD-Tageskurse werden dem Londoner Handelstag zugeordnet, nicht dem UTC-Datum.
+- Bei Datenfehlern bleiben gespeicherte Aufträge erhalten. Das verfügbare Fünfjahresarchiv begrenzt die spätere Rekonstruktion; für längere Nutzung ist ein dauerhaft gepflegtes Kursarchiv zu ergänzen.
 
 ### Backtesting und Prognosevalidierung
 

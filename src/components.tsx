@@ -3,12 +3,11 @@ import {
   ArrowDownRight,
   ArrowUpRight,
   ChartNoAxesCombined,
-  Info,
   LoaderCircle,
   TriangleAlert,
 } from "lucide-react";
 import type { Point } from "./types";
-import { money, percent, date } from "./api";
+import { decimal, money, percent, date } from "./api";
 export function Loading({
   text = "Daten werden geladen …",
 }: {
@@ -24,7 +23,9 @@ export function Loading({
 export function ErrorBox({
   message,
   retry,
+  title = "Daten momentan nicht verfügbar",
 }: {
+  title?: string;
   message: string;
   retry?: () => void;
 }) {
@@ -32,7 +33,7 @@ export function ErrorBox({
     <div className="error-box" role="alert">
       <TriangleAlert size={20} />
       <div>
-        <strong>Daten momentan nicht verfügbar</strong>
+        <strong>{title}</strong>
         <p>{message}</p>
         {retry && (
           <button className="text-button" onClick={retry}>
@@ -73,10 +74,7 @@ export function Stat({
 }) {
   return (
     <div className={"stat " + (accent ? "stat-accent" : "")}>
-      <div className="stat-label">
-        {label}
-        <Info size={13} />
-      </div>
+      <div className="stat-label">{label}</div>
       <strong>{value}</strong>
       <small>{foot}</small>
     </div>
@@ -180,10 +178,14 @@ export function Chart({
           ))}
         </div>
       </div>
-      {!p.length ? (
+      {p.length < 2 ? (
         <Empty
-          title="Noch keine Zeitreihe"
-          text="Sobald echte Daten verfügbar sind, erscheint hier der interaktive Verlauf."
+          title="Noch kein Verlauf"
+          text={
+            comparison
+              ? "Der Vergleich beginnt mit deinem ersten Kauf und wächst mit jedem neuen Kurstag."
+              : "Sobald Kursdaten verfügbar sind, erscheint hier der Verlauf."
+          }
         />
       ) : (
         <>
@@ -202,7 +204,7 @@ export function Chart({
                 ? " · SPY: " +
                   (moneyValues
                     ? money(selected.benchmark)
-                    : selected.benchmark.toFixed(2))
+                    : decimal(selected.benchmark))
                 : ""}
             </span>
           </div>
@@ -261,7 +263,7 @@ export function Chart({
                 />
                 <text x="0" y={44 + i * 60} className="axis-label">
                   {(hi - (i * range) / 3).toLocaleString("de-DE", {
-                    maximumFractionDigits: 0,
+                    maximumFractionDigits: range < 3 ? 2 : range < 30 ? 1 : 0,
                   })}
                 </text>
               </g>
